@@ -2,7 +2,7 @@ import asyncio
 
 from playwright.async_api import expect
 
-from tests.conftest import CF_TOKEN, DEVICE_PASSWORD, issue_certificate, settle
+from tests.conftest import CF_TOKEN, DEVICE_PASSWORD, create_device, issue_certificate, settle
 from tests.fakes.certs import fingerprint
 from tests.fakes.webhook_receiver import WebhookReceiver
 from tests.ui.conftest import sign_in
@@ -150,8 +150,6 @@ async def test_testing_a_connection_shows_progress(client, page):
 
 
 async def test_edit_a_device_keeps_secrets_unless_changed(client, page, tls_device):
-    from tests.conftest import create_device
-
     device = await create_device(client, tls_device, name="Switch")
     await sign_in(page)
     await page.goto(f"/devices/{device['id']}/edit")
@@ -203,3 +201,18 @@ async def test_settings_and_schedule(client, page):
     await page.get_by_label("ACME directory URL").fill("http://insecure")
     await page.get_by_role("button", name="Save settings").click()
     await expect(page.get_by_role("alert")).to_be_visible()
+
+
+async def test_probe_now_recovers_an_unreachable_device(client, page, tls_device):
+    device = await create_device(client, tls_device)
+    await tls_device.stop()
+    for _ in range(3):
+        await client.post(f"/api/devices/{device['id']}/probe")
+    await tls_device.start()
+
+    await sign_in(page)
+    await page.goto(f"/devices/{device['id']}")
+    badge = page.get_by_test_id("state-badge")
+    await expect(badge).to_have_text("Unreachable")
+    await page.get_by_role("button", name="Probe Now").click()
+    await expect(badge).to_have_attribute("data-state", "MONITOR_ONLY")

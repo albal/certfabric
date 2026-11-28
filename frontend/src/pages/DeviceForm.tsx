@@ -61,12 +61,14 @@ export function DeviceFormPage({ device }: { device?: Device }) {
     setError(null);
     setTesting(true);
     try {
-      // Saved Devices without new secrets are tested with what is stored.
-      setTest(
-        device && !secretsTouched
-          ? await api.post<TestResult>(`/api/devices/${device.id}/test-connection`)
-          : await api.post<TestResult>("/api/devices/test-connection", { ...body, credentials }),
-      );
+      // Saved Devices without new secrets are tested with what is stored. That test also records a Probe,
+      // so refresh the Device's state afterwards.
+      if (device && !secretsTouched) {
+        setTest(await api.post<TestResult>(`/api/devices/${device.id}/test-connection`));
+        await queryClient.invalidateQueries();
+      } else {
+        setTest(await api.post<TestResult>("/api/devices/test-connection", { ...body, credentials }));
+      }
     } catch (exc) {
       setError(errorMessage(exc));
     } finally {

@@ -19,7 +19,7 @@ from certfabric.certificates import covers
 from certfabric.deployments import DeploymentInProgress, DeploymentRefused, reset_failures
 from certfabric.models import Certificate, DeploymentLog, Device
 from certfabric.plugins.base import DeviceCredentials, trim_settings
-from certfabric.probe import probe
+from certfabric.probe import ProbeResult, probe
 from certfabric.secrets_display import mask
 from certfabric.vault import Vault
 
@@ -277,9 +277,10 @@ async def create_device(body: DeviceCreate, request: Request, db: AsyncSession =
     return device_out(device, vault)
 
 
-async def _test(request: Request, device: DeviceCreate | Device, credentials: DeviceCredentials) -> ConnectionTestResult:
-    """TLS reachability, then the Plugin's own check of credentials and compatibility."""
-    result = await probe(device.hostname, device.port, device.sni)
+async def _test(
+    request: Request, device: DeviceCreate | Device, credentials: DeviceCredentials, result: ProbeResult
+) -> ConnectionTestResult:
+    """TLS reachability (the Probe `result`), then the Plugin's own check of credentials and compatibility."""
     if result.presented is None:
         return ConnectionTestResult(success=False, message=f"TLS connection failed: {result.error}")
     plugin_cls = request.app.state.plugins.get(device.plugin_id)
@@ -310,7 +311,7 @@ async def _test(request: Request, device: DeviceCreate | Device, credentials: De
 @router.post("/test-connection")
 async def test_connection(body: DeviceCreate, request: Request) -> ConnectionTestResult:
     """Check a Device's details before saving them."""
-    return await _test(request, body, body.credentials)
+    return await _test(request, body, body.credentials, await probe(body.hostname, body.port, body.sni))
 
 
 @router.get("/{device_id}")
@@ -357,9 +358,16 @@ async def probe_now(device_id: str, request: Request) -> DeviceOut:
 
 
 @router.post("/{device_id}/test-connection")
-async def test_saved_connection(device_id: str, request: Request, db: AsyncSession = Depends(get_db)) -> ConnectionTestResult:
-    device = await get_device_or_404(db, device_id)
-    return await _test(request, device, _credentials(device, request.app.state.vault))
+async def test_saved_connection(device_id: str, request: Request) -> ConnectionTestResult:
+    """Test a saved Device. Its TLS check is a real Probe, so it is recorded like one: a Device that tests fine
+    stops showing as Unreachable straight away."""
+    state = request.app.state
+    async with state.db.session() as db:
+        device = await get_device_or_404(db, device_id)
+        credentials = _credentials(device, state.vault)
+    result = await probe(device.hostname, device.port, device.sni)
+    await devices.record_probe(state, device_id, result)
+    return await _test(request, device, credentials, result)
 
 
 @router.put("/{device_id}/certificate")

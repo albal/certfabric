@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from certfabric import app_settings
+from certfabric import devices as devices_mod
 from certfabric.api.deps import get_db
 from certfabric.models import Certificate, Device
 
@@ -33,10 +34,7 @@ async def summary(request: Request, db: AsyncSession = Depends(get_db)) -> Summa
     now = state.clock.now()
     threshold = (await app_settings.load(db)).renewal_threshold_days
     devices = list(await db.scalars(select(Device)))
-    due_times = [
-        d.last_scanned_at + timedelta(minutes=d.polling_interval_minutes) if d.last_scanned_at else now
-        for d in devices
-    ]
+    due_times = [devices_mod.next_probe_at(d, now) for d in devices]
     return Summary(
         server_time=now,
         active_certificates=await db.scalar(
