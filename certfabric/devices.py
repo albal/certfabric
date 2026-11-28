@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 SWEEP_INTERVAL = timedelta(minutes=1)
 MAX_CONCURRENT_PROBES = 256
 UNREACHABLE_AFTER_FAILURES = 3
+# An Unreachable Device is retried this often (or at its own interval, if shorter) so it recovers soon after it
+# comes back, instead of waiting out a long polling interval.
+UNREACHABLE_RETRY_INTERVAL = timedelta(minutes=15)
 
 
 @dataclass
@@ -40,10 +43,19 @@ class FollowUp:
     notices: list[Notice] = field(default_factory=list)
 
 
-def is_due(device: Device, state: State) -> bool:
+def next_probe_at(device: Device, now: datetime) -> datetime:
+    """When the sweep will next Probe this Device."""
     if device.last_scanned_at is None:
-        return True
-    return state.clock.now() - device.last_scanned_at >= timedelta(minutes=device.polling_interval_minutes)
+        return now
+    interval = timedelta(minutes=device.polling_interval_minutes)
+    if device.drift_status == "UNREACHABLE":
+        interval = min(interval, UNREACHABLE_RETRY_INTERVAL)
+    return device.last_scanned_at + interval
+
+
+def is_due(device: Device, state: State) -> bool:
+    now = state.clock.now()
+    return next_probe_at(device, now) <= now
 
 
 async def _previously_deployed(db: AsyncSession, device_id: str) -> set[str]:
@@ -146,7 +158,11 @@ async def probe_device(state: State, device_id: str) -> None:
         if device is None:
             return
         host, port, sni = device.hostname, device.port, device.sni
-    result = await probe(host, port, sni)
+    await record_probe(state, device_id, await probe(host, port, sni))
+
+
+async def record_probe(state: State, device_id: str, result: ProbeResult) -> None:
+    """Record a Probe made outside the sweep, such as by a connection test, and act on it."""
     async with state.db.session() as db, db.begin():
         device = await db.get(Device, device_id)
         action = await apply_probe(db, device, result, state) if device is not None else None

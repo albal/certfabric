@@ -55,7 +55,7 @@ A Device with no Certificate assigned. It is Probed and its Presented Certificat
 _Avoid_: Unmanaged, passive
 
 **Unreachable**:
-The state of a Device whose last three Probes all failed. Entering and leaving it each raise a notification.
+The state of a Device whose last three Probes all failed. Entering and leaving it each raise a notification. An Unreachable Device is Probed every 15 minutes (or at its own interval, if shorter) so it recovers soon after it comes back. A saved Device's connection test counts as a Probe.
 _Avoid_: Offline, down
 
 ## Relationships

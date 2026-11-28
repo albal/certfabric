@@ -43,6 +43,34 @@ function Log({ text }: { text: string }) {
   );
 }
 
+function ProbeNowButton({ device }: { device: Device }) {
+  const [probing, setProbing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  async function probeNow() {
+    setError(null);
+    setProbing(true);
+    try {
+      queryClient.setQueryData(["devices", device.id], await api.post<Device>(`/api/devices/${device.id}/probe`));
+      await queryClient.invalidateQueries();
+    } catch (exc) {
+      setError(errorMessage(exc));
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button variant="secondary" onClick={probeNow} disabled={probing}>
+        {probing ? "Probing…" : "Probe Now"}
+      </Button>
+      <ErrorText error={error} />
+    </span>
+  );
+}
+
 function AssignCertificate({ device, certificates }: { device: Device; certificates: Certificate[] }) {
   const [value, setValue] = useState(device.assigned_certificate_id ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +140,7 @@ export function DeviceDetailPage({ deviceId }: { deviceId: string }) {
           <h1 className="text-xl font-bold text-slate-900">{d.name}</h1>
           <StateBadge state={d.state} />
           <span className="ml-auto flex gap-2">
+            <ProbeNowButton device={d} />
             <RedeployButton device={d} />
             <Link
               to="/devices/$deviceId/edit"
