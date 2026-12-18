@@ -133,10 +133,14 @@ class DeploymentLog(Base):
 
 
 class Webhook(Base):
+    """A receiver for events. A generic webhook gets JSON; a Slack one gets a message, and its URL is a secret."""
+
     __tablename__ = "webhooks"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    url: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False, default="generic")  # generic or slack
+    url: Mapped[str | None] = mapped_column(String)  # generic webhooks only
+    encrypted_url: Mapped[str | None] = mapped_column(Text)  # Slack webhooks only
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
 
 

@@ -18,6 +18,7 @@ ENCRYPTED_COLUMNS = (
     ("dns_providers", "id", "encrypted_credentials"),
     ("devices", "id", "encrypted_credentials"),
     ("certificates", "id", "privkey_pem_encrypted"),
+    ("webhooks", "id", "encrypted_url"),
 )
 
 

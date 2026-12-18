@@ -61,3 +61,64 @@ async def test_failing_or_slow_receiver_does_not_block_the_sender(client, app):
     assert len(broken.events) == 1 and len(slow.events) == 1
     await broken.stop()
     await slow.stop()
+
+
+async def test_slack_webhook_gets_a_message_and_its_url_is_never_shown(client, app, settings):
+    import sqlite3
+
+    slack = await WebhookReceiver().start()
+    secret_url = f"{slack.url}/T000/B000/XXXXsecretXXXXabcd"
+    created = await client.post("/api/webhooks", json={"url": secret_url, "kind": "slack"})
+    assert created.status_code == 201
+    [listed] = (await client.get("/api/webhooks")).json()
+    assert listed["kind"] == "slack"
+    assert "secret" not in listed["url"] and listed["url"].endswith("abcd")
+    stored = sqlite3.connect(settings.db_path).execute("SELECT url, encrypted_url FROM webhooks").fetchall()
+    assert stored[0][0] is None and "secret" not in stored[0][1]
+
+    assert (await client.post("/api/webhooks/test")).status_code == 202
+    await app.state.notifier.drain()
+    await slack.stop()
+    [message] = slack.events
+    assert set(message) == {"text"}
+    assert "*Test*" in message["text"]
+
+
+async def test_slack_message_names_the_device_and_certificate_and_escapes_text(client, app, tls_device):
+    from certfabric.models import Certificate, Device
+    from certfabric.notifier import slack_message
+
+    slack = await WebhookReceiver().start()
+    await client.post("/api/webhooks", json={"url": slack.url, "kind": "slack"})
+    cert = await issue_certificate(client, ["printer.lan.example.com"])
+    device = await create_device(client, tls_device, sni="printer.lan.example.com", certificate_id=cert["id"])
+    async with app.state.db.session() as db:
+        device_row = await db.get(Device, device["id"])
+        cert_row = await db.get(Certificate, cert["id"])
+    await app.state.notifier.emit("drift_detected", "Serving <other> & more", device=device_row, certificate=cert_row, level="error")
+    await app.state.notifier.drain()
+    await slack.stop()
+    [message] = slack.events
+    text = message["text"]
+    assert text.startswith(":rotating_light: *Drift detected*: Serving &lt;other&gt; &amp; more")
+    assert device["name"] in text and "printer.lan.example.com" in text
+    for secret in [DEVICE_PASSWORD, CF_TOKEN, "PRIVATE KEY"]:
+        assert secret not in json.dumps(message)
+    assert slack_message({"event": "test", "level": "info", "message": "x", "device": None, "certificate": None}) == {
+        "text": ":information_source: *Test*: x"
+    }
+
+
+async def test_failed_slack_delivery_does_not_log_the_url(client, app, caplog):
+    broken = await WebhookReceiver(status=404).start()
+    secret_url = f"{broken.url}/T000/B000/XXXXsecretXXXX"
+    await client.post("/api/webhooks", json={"url": secret_url, "kind": "slack"})
+    await client.post("/api/webhooks/test")
+    await app.state.notifier.drain()
+    await broken.stop()
+    assert "Slack webhook delivery of test failed: HTTP 404" in caplog.text
+    assert "secret" not in caplog.text
+
+
+async def test_rejects_unknown_kind(client):
+    assert (await client.post("/api/webhooks", json={"url": "https://x.example.com", "kind": "teams"})).status_code == 422

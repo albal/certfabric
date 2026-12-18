@@ -8,7 +8,7 @@ CertFabric issues certificates with [`acme.sh`](https://github.com/acmesh-offici
 - serving an earlier CertFabric Certificate: **Outdated**, redeployed quietly;
 - serving anything else (a factory certificate after a reset): **Drift**, redeployed and alarmed.
 
-Certificates renew automatically 28 days before expiry (configurable) and are redeployed to every device that uses them. Failed Deployments are retried after 1 h, then 6 h, and stop after three failures in a row (**Deploy Failed**) until you intervene. Webhooks report Drift, Unreachable devices, Deploy Failed and failed renewals.
+Certificates renew automatically 28 days before expiry (configurable) and are redeployed to every device that uses them. Failed Deployments are retried after 1 h, then 6 h, and stop after three failures in a row (**Deploy Failed**) until you intervene. Webhooks report Drift, Unreachable devices, Deploy Failed and failed renewals, either as generic JSON or as messages to a Slack incoming webhook.
 
 Vocabulary is defined in [`GLOSSARY.md`](GLOSSARY.md); how it fits together is in [`ARCHITECTURE.md`](ARCHITECTURE.md); design decisions are in [`docs/adr/`](docs/adr/) and [`PRD.md`](PRD.md).
 

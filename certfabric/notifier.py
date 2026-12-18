@@ -1,6 +1,8 @@
-"""Events: recorded for the dashboard and posted to every webhook as generic JSON.
+"""Events: recorded for the dashboard and posted to every webhook.
 
-Payloads are built from an allow-list of fields and never carry secrets.
+A generic webhook receives the event as JSON; a Slack webhook receives a message made from it.
+Payloads are built from an allow-list of fields and never carry secrets. A Slack webhook's URL
+is itself a secret, so it is never logged.
 """
 
 from __future__ import annotations
@@ -29,6 +31,16 @@ EventType = Literal[
 Level = Literal["info", "warning", "error"]
 DELIVERY_TIMEOUT_SECONDS = 10.0
 
+EVENT_TITLES: dict[str, str] = {
+    "drift_detected": "Drift detected",
+    "device_unreachable": "Device unreachable",
+    "device_recovered": "Device recovered",
+    "deploy_failed": "Deploy failed",
+    "renewal_failed": "Renewal failed",
+    "test": "Test",
+}
+LEVEL_EMOJI: dict[str, str] = {"info": ":information_source:", "warning": ":warning:", "error": ":rotating_light:"}
+
 
 def device_summary(device: Device) -> dict[str, Any]:
     return {
@@ -49,6 +61,24 @@ def certificate_summary(cert: Certificate) -> dict[str, Any]:
         "fingerprint_sha256": cert.fingerprint_sha256,
         "expires_at": cert.expires_at.isoformat(),
     }
+
+
+def _slack_escape(text: str) -> str:
+    """Slack treats &, < and > as control characters in message text."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def slack_message(payload: dict[str, Any]) -> dict[str, Any]:
+    """A Slack incoming-webhook body for an event payload, using only what the payload holds."""
+    title = EVENT_TITLES.get(payload["event"], payload["event"])
+    lines = [f"{LEVEL_EMOJI[payload['level']]} *{title}*: {_slack_escape(payload['message'])}"]
+    if device := payload["device"]:
+        lines.append(f"*Device:* {_slack_escape(device['name'])} ({_slack_escape(device['hostname'])}:{device['port']})")
+    if cert := payload["certificate"]:
+        lines.append(
+            f"*Certificate:* {_slack_escape(cert['domain_primary'])}, expires {cert['expires_at'][:10]}"
+        )
+    return {"text": "\n".join(lines)}
 
 
 class Notifier:
@@ -88,19 +118,34 @@ class Notifier:
                         cert_id=certificate.id if certificate else None,
                     )
                 )
-            urls = list(await db.scalars(select(Webhook.url)))
-        for url in urls:
-            task = asyncio.create_task(self._deliver(url, payload))
+            hooks = list(await db.scalars(select(Webhook)))
+        vault = self._state.vault
+        for hook in hooks:
+            if hook.kind == "slack":
+                assert hook.encrypted_url is not None
+                delivery = self._deliver(vault.decrypt(hook.encrypted_url), slack_message(payload), event, None)
+            else:
+                assert hook.url is not None
+                delivery = self._deliver(hook.url, payload, event, hook.url)
+            task = asyncio.create_task(delivery)
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
-    async def _deliver(self, url: str, payload: dict[str, Any]) -> None:
+    async def _deliver(self, url: str, body: dict[str, Any], event: str, loggable_url: str | None) -> None:
+        """Post one delivery. With no loggable_url the URL is secret, so neither it nor the error text is logged."""
         try:
             async with httpx.AsyncClient(timeout=DELIVERY_TIMEOUT_SECONDS) as client:
-                response = await client.post(url, json=payload)
+                response = await client.post(url, json=body)
                 response.raise_for_status()
         except Exception as exc:
-            log.warning("Webhook delivery of %s to %s failed: %s", payload["event"], url, exc)
+            if loggable_url is not None:
+                log.warning("Webhook delivery of %s to %s failed: %s", event, loggable_url, exc)
+            else:
+                # httpx puts the URL in its error messages, so report only the kind of failure.
+                reason = (
+                    f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+                )
+                log.warning("Slack webhook delivery of %s failed: %s", event, reason)
 
     async def drain(self) -> None:
         """Wait for deliveries in flight (used at shutdown and by tests)."""

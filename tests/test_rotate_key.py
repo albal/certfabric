@@ -8,6 +8,8 @@ from certfabric.keyrotation import ENCRYPTED_COLUMNS, RotationError, rotate
 from certfabric.vault import Vault, VaultError
 from tests.conftest import CF_TOKEN, DEVICE_PASSWORD, create_device, issue_certificate
 
+SLACK_URL = "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXXXXXX"
+
 
 def secrets_in(db_path):
     conn = sqlite3.connect(db_path)
@@ -20,10 +22,11 @@ def secrets_in(db_path):
 
 @pytest.fixture
 async def populated(client, tls_device, settings):
-    """A database holding every kind of secret: DNS credentials, Device credentials, a private key."""
+    """A database holding every kind of secret: DNS credentials, Device credentials, a private key, a Slack URL."""
     cert = await issue_certificate(client, ["printer.lan.example.com"])
     await create_device(client, tls_device, sni="printer.lan.example.com", certificate_id=cert["id"])
-    assert len(secrets_in(settings.db_path)) == 3
+    await client.post("/api/webhooks", json={"url": SLACK_URL, "kind": "slack"})
+    assert len(secrets_in(settings.db_path)) == 4
     return settings
 
 
@@ -31,12 +34,13 @@ async def test_rotation_moves_every_secret_to_the_new_key(populated):
     settings = populated
     new_key = Fernet.generate_key()
     result = rotate(settings.db_path, settings.secret_key, new_key)
-    assert result.rows == 3
+    assert result.rows == 4
     old, new = Vault(settings.secret_key), Vault(new_key)
     plaintexts = [new.decrypt(token) for token in secrets_in(settings.db_path)]
     assert any(CF_TOKEN in p for p in plaintexts)
     assert any(DEVICE_PASSWORD in p for p in plaintexts)
     assert any("PRIVATE KEY" in p for p in plaintexts)
+    assert SLACK_URL in plaintexts
     for token in secrets_in(settings.db_path):
         with pytest.raises(VaultError):
             old.decrypt(token)

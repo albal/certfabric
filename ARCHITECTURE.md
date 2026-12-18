@@ -53,7 +53,7 @@ flowchart LR
 | `certfabric/plugins/` | The Plugin contract, the registry, and the built-in Plugins |
 | `certfabric/scheduler.py` | A small interval scheduler driven by the `Clock` |
 | `certfabric/jobs.py` | In-memory jobs whose redacted output can be followed live |
-| `certfabric/notifier.py` | Audit events and webhook delivery |
+| `certfabric/notifier.py` | Audit events and webhook delivery (generic JSON or Slack messages) |
 | `certfabric/vault.py`, `keyrotation.py` | Fernet encryption of secrets, and `rotate-key` |
 | `certfabric/redaction.py` | Removes secrets from anything logged or streamed |
 | `certfabric/auth.py` | The admin password and server-side sessions |
@@ -120,7 +120,7 @@ Breaking one of these breaks something the rest of the system relies on.
 - **Renewal never comes from a Probe.** It is decided per Certificate from its own expiry, so a Device that is down cannot block it, and many Devices sharing a Certificate cost one renewal (ADR-0003). Probes only trigger redeployment.
 - **One process.** The per-Device Deployment lock (`Deployer._running`) and all jobs live in memory, and the lock relies on a single event loop. Running several workers or replicas would allow concurrent Deployments to one Device. Running jobs do not survive a restart; `deployment_logs` is the durable record.
 - **Secrets are encrypted before they reach the database.** This is at column level with Fernet, and the database file itself is not encrypted (ADR-0001). Losing the key loses every secret.
-- **Secrets stay out of output.** Job output goes through a `Redactor`, and webhook payloads are built from an allow-list of fields.
+- **Secrets stay out of output.** Job output goes through a `Redactor`, and webhook payloads are built from an allow-list of fields. A Slack webhook URL is a secret: it is stored encrypted, shown masked, and never logged.
 - **Only `AcmeRunner` runs `acme.sh`.**
 - **Keep Superseded Certificates and Deployment history.** Without them, Outdated would be misreported as Drift.
 - **A Plugin reports failure with `PluginError`.** Any other exception from a Deployment is recorded as a Plugin crash. `test_connection` returns its failures instead of raising them.
