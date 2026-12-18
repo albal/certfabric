@@ -184,6 +184,25 @@ async def test_webhooks_are_managed_and_tested(client, app, page):
         await receiver.stop()
 
 
+async def test_slack_webhook_is_added_with_its_url_masked(client, app, page):
+    receiver = await WebhookReceiver().start()
+    try:
+        await sign_in(page)
+        await nav(page, "Webhooks")
+        await page.get_by_label("Type").select_option("slack")
+        await page.get_by_label("URL").fill(f"{receiver.url}/T000/B000/XXXXsecretXXXXabcd")
+        await page.get_by_role("button", name="Add", exact=True).click()
+        await expect(page.get_by_test_id("webhook")).to_contain_text("Slack")
+        await expect(page.get_by_test_id("webhook")).to_contain_text("abcd")
+        await expect(page.get_by_test_id("webhook")).not_to_contain_text("secret")
+        await page.get_by_role("button", name="Send test event").click()
+        await expect(page.get_by_role("status")).to_contain_text("Test event sent")
+        await settle(app)
+        assert len(receiver.events) == 1 and "text" in receiver.events[0]
+    finally:
+        await receiver.stop()
+
+
 async def test_settings_and_schedule(client, page):
     await sign_in(page)
     await nav(page, "Settings")
