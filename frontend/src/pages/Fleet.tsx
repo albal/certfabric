@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api, type Certificate, type Device, type Plugin, type Summary } from "../api";
 import { RedeployButton } from "../components/RedeployButton";
 import { ExpiringBadge, StateBadge } from "../components/StateBadge";
-import { daysUntil, formatDate } from "../format";
+import { daysUntil, expiresWithin, formatDate } from "../format";
 
 type SortKey = "name" | "target" | "plugin" | "certificate" | "expires" | "status";
 type Sort = { key: SortKey; dir: "asc" | "desc" };
@@ -105,7 +105,6 @@ export function FleetPage() {
             {sorted.map((device) => {
               const cert = device.assigned_certificate_id ? certById.get(device.assigned_certificate_id) : undefined;
               const expires = device.presented_certificate?.expires_at ?? null;
-              const days = expires ? daysUntil(expires, now) : null;
               return (
                 <tr key={device.id} data-testid="device-row" data-device-id={device.id} className="border-t border-slate-200">
                   <td className="px-4 py-2 font-semibold text-slate-900">
@@ -124,7 +123,7 @@ export function FleetPage() {
                   <td className="px-4 py-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <StateBadge state={device.state} />
-                      {days !== null && days <= threshold && <ExpiringBadge days={days} />}
+                      {expires && expiresWithin(expires, threshold, now) && <ExpiringBadge days={daysUntil(expires, now)} />}
                       {(device.state === "DRIFT_DETECTED" || device.state === "DEPLOY_FAILED") && (
                         <RedeployButton device={device} compact />
                       )}

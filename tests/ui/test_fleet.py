@@ -102,6 +102,22 @@ async def test_fleet_shows_every_state_and_the_ribbon(client, app, clock, page, 
         await expiring_fake.stop()
 
 
+async def test_expiring_badge_waits_for_the_exact_renewal_threshold(client, clock, page, tls_device):
+    tls_device.present(*self_signed("switch.lan", clock.now(), days=29))
+    device = await create_device(client, tls_device)
+    await client.post(f"/api/devices/{device['id']}/probe")
+
+    clock.advance(timedelta(hours=1))  # 28 days and 23 hours left: not yet due for renewal
+    await sign_in(page)
+    await expect(page.get_by_test_id("expires")).not_to_have_text("—")
+    await expect(page.get_by_test_id("metric-devices")).to_have_text("1")
+    await expect(page.get_by_test_id("expiring-badge")).to_have_count(0)
+
+    clock.advance(timedelta(hours=23))  # exactly 28 days left
+    await page.reload()
+    await expect(page.get_by_test_id("expiring-badge")).to_have_text("Expiring (28d)")
+
+
 async def test_expired_session_returns_to_login(client, clock, page):
     await sign_in(page)
     clock.advance(timedelta(days=8))
